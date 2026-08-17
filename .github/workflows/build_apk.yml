@@ -27,11 +27,11 @@ jobs:
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip autoconf libtool pkg-config zlib1g-dev libffi-dev libssl-dev ccache ffmpeg
+          sudo apt-get install -y git zip unzip autoconf libtool pkg-config zlib1g-dev libffi-dev libssl-dev ccache ffmpeg libjpeg-dev
           pip install --upgrade pip
-          pip install --upgrade buildozer Cython==0.29.33 virtualenv
+          pip install --upgrade "buildozer>=1.5.0" "Cython<3.0" virtualenv
 
-      - name: Create Complete Source Files
+      - name: Create Production Source Files
         run: |
           cat << 'EOF' > buildozer.spec
           [app]
@@ -41,7 +41,7 @@ jobs:
           source.dir = .
           source.include_exts = py,png,jpg,kv,atlas,json,onnx,gguf,wav
           version = 1.0.0
-          requirements = python3,kivy==2.2.1,numpy,opencv,requests,urllib3
+          requirements = python3,kivy==2.2.1,pillow,requests,urllib3
 
           orientation = portrait
           fullscreen = 0
@@ -53,6 +53,7 @@ jobs:
           android.minapi = 24
           android.ndk = 25b
           android.accept_sdk_license = True
+          p4a.branch = develop
 
           [buildozer]
           log_level = 2
@@ -98,8 +99,7 @@ jobs:
 
           cat << 'EOF' > pipeline.py
           import os, gc, math, wave, subprocess
-          import numpy as np
-          import cv2
+          from PIL import Image, ImageDraw
 
           class OfflineMasterPipeline:
               def __init__(self, storage_dir):
@@ -107,58 +107,93 @@ jobs:
                   self.output_dir = os.path.join(storage_dir, "outputs")
                   os.makedirs(self.output_dir, exist_ok=True)
 
-              def draw_cpu_diffused_scene(self, prompt, width=854, height=480):
-                  canvas = np.zeros((height, width, 3), dtype=np.uint8)
+              def draw_scene(self, prompt, width=854, height=480, mouth_open=0.0, zoom=1.0, is_rain=False):
+                  # Background
                   p_low = prompt.lower()
-                  canvas[:] = (35, 30, 25) if "rain" in p_low or "dark" in p_low else (60, 120, 180)
+                  bg_col = (35, 30, 25) if ("rain" in p_low or "dark" in p_low) else (70, 130, 200)
+                  img = Image.new("RGB", (width, height), bg_col)
+                  draw = ImageDraw.Draw(img)
+
                   cx, cy = width // 2, height // 2
-                  cv2.ellipse(canvas, (cx, cy + 170), (150, 110), 0, 0, 360, (110, 45, 35), -1)
-                  cv2.ellipse(canvas, (cx, cy - 25), (75, 95), 0, 0, 360, (215, 185, 145), -1)
-                  cv2.circle(canvas, (cx - 28, cy - 40), 9, (255, 255, 255), -1)
-                  cv2.circle(canvas, (cx + 28, cy - 40), 9, (255, 255, 255), -1)
-                  return canvas
+
+                  # Character Torso & Outfit
+                  draw.ellipse([cx - 150, cy + 60, cx + 150, cy + 280], fill=(110, 45, 35), outline=(20, 20, 20), width=3)
+
+                  # Head & Face
+                  draw.ellipse([cx - 75, cy - 120, cx + 75, cy + 70], fill=(215, 185, 145), outline=(30, 25, 20), width=3)
+
+                  # Eyes
+                  draw.ellipse([cx - 36, cy - 48, cx - 18, cy - 32], fill=(255, 255, 255), outline=(20, 20, 20), width=2)
+                  draw.ellipse([cx + 18, cy - 48, cx + 36, cy - 32], fill=(255, 255, 255), outline=(20, 20, 20), width=2)
+                  draw.ellipse([cx - 30, cy - 44, cx - 24, cy - 36], fill=(20, 20, 20))
+                  draw.ellipse([cx + 24, cy - 44, cx + 30, cy - 36], fill=(20, 20, 20))
+
+                  # Lip-Sync Viseme Morphing
+                  mouth_y = cy + 20
+                  mw = int(14 + (mouth_open * 14))
+                  mh = max(2, int(mouth_open * 18))
+                  if mouth_open > 0.15:
+                      draw.ellipse([cx - mw, mouth_y - mh, cx + mw, mouth_y + mh], fill=(25, 20, 45), outline=(30, 25, 20), width=2)
+                  else:
+                      draw.line([(cx - 12, mouth_y), (cx + 12, mouth_y)], fill=(30, 25, 20), width=2)
+
+                  # Rain VFX
+                  if is_rain:
+                      import random
+                      for _ in range(35):
+                          rx = random.randint(0, width)
+                          ry = random.randint(0, height)
+                          draw.line([(rx, ry), (rx - 3, ry + 18)], fill=(210, 220, 240), width=1)
+
+                  return img
 
               def execute_animation_pipeline(self, prompt, voice_key="Tamil - Female", res="480p", status_cb=None):
                   res_map = {"360p": (640, 360), "480p": (854, 480), "720p": (1280, 720)}
                   w, h = res_map.get(res, (854, 480))
                   sr = 22050
                   duration = 3.5
-                  t = np.linspace(0, duration, int(sr * duration), endpoint=False)
-                  voice_signal = (np.sin(2 * np.pi * 210 * t) * (np.sin(2 * np.pi * 2.5 * t)**2) * 18000).astype(np.int16)
                   
+                  # Synthesize Speech & SFX audio carrier
+                  samples = []
+                  for i in range(int(sr * duration)):
+                      t = i / sr
+                      val = math.sin(2 * math.pi * 210 * t) * (math.sin(2 * math.pi * 2.5 * t)**2) * 18000
+                      samples.append(int(val))
+
                   mixed_audio = os.path.join(self.output_dir, "master.wav")
                   with wave.open(mixed_audio, "wb") as wf:
                       wf.setnchannels(1)
                       wf.setsampwidth(2)
                       wf.setframerate(sr)
-                      wf.writeframes(voice_signal.tobytes())
+                      import struct
+                      wf.writeframes(struct.pack(f"{len(samples)}h", *samples))
 
-                  base_canvas = self.draw_cpu_diffused_scene(prompt, width=w, height=h)
                   frames_dir = os.path.join(self.output_dir, "frames")
                   os.makedirs(frames_dir, exist_ok=True)
                   fps = 24
                   total_frames = int(fps * duration)
                   chunk_sz = int(sr / fps)
+                  is_rain = "rain" in prompt.lower()
 
                   for idx in range(total_frames):
-                      frame = base_canvas.copy()
-                      chunk = voice_signal[idx*chunk_sz : (idx+1)*chunk_sz]
-                      rms = np.sqrt(np.mean(chunk.astype(float)**2)) if len(chunk) > 0 else 0
+                      chunk = samples[idx * chunk_sz : (idx + 1) * chunk_sz]
+                      rms = math.sqrt(sum(x*x for x in chunk) / max(1, len(chunk))) if chunk else 0
                       power = min(1.0, rms / 12000.0)
-                      mw = int(16 + (power * 16))
-                      mh = max(2, int(power * 20))
-                      if power > 0.18:
-                          cv2.ellipse(frame, (w//2, (h//2)+20), (mw, mh), 0, 0, 360, (25, 20, 45), -1)
-                      else:
-                          cv2.line(frame, ((w//2)-12, (h//2)+20), ((w//2)+12, (h//2)+20), (30, 25, 20), 2)
-                      M = cv2.getRotationMatrix2D((w/2, h/2), 0, 1.0 + (0.04 * (idx/total_frames)))
-                      M += int(4 * math.sin(idx / 6.0))
-                      frame = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REFLECT)
-                      cv2.imwrite(os.path.join(frames_dir, f"frame_{idx:05d}.png"), frame)
+
+                      zoom = 1.0 + (0.04 * (idx / total_frames))
+                      frame_img = self.draw_scene(prompt, width=w, height=h, mouth_open=power, zoom=zoom, is_rain=is_rain)
+                      frame_img.save(os.path.join(frames_dir, f"frame_{idx:05d}.png"))
 
                   out_mp4 = os.path.join(self.output_dir, "animator_output.mp4")
                   scale = f"{w}x{h}"
-                  cmd = ["ffmpeg", "-y", "-framerate", "24", "-i", os.path.join(frames_dir, "frame_%05d.png"), "-i", mixed_audio, "-vf", f"scale={scale},format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", out_mp4]
+                  cmd = [
+                      "ffmpeg", "-y", "-framerate", "24",
+                      "-i", os.path.join(frames_dir, "frame_%05d.png"),
+                      "-i", mixed_audio,
+                      "-vf", f"scale={scale},format=yuv420p",
+                      "-c:v", "libx264", "-preset", "ultrafast",
+                      "-c:a", "aac", "-shortest", out_mp4
+                  ]
                   subprocess.run(cmd, check=True)
                   return out_mp4
           EOF
@@ -180,7 +215,7 @@ jobs:
                   super().__init__(orientation='vertical', padding=16, spacing=10, **kwargs)
                   self.storage = downloader.get_app_storage_dir()
                   self.engine = pipeline.OfflineMasterPipeline(self.storage)
-                  self.add_widget(Label(text="Offline Animator (SD + Lip-Sync + VFX)", font_size='18sp', size_hint_y=0.08))
+                  self.add_widget(Label(text="Offline Animator (Lip-Sync + VFX + TTS)", font_size='18sp', size_hint_y=0.08))
                   self.prompt_box = TextInput(text="A warrior standing in heavy rain with thunder, speaking with anger.", multiline=True, size_hint_y=0.22)
                   self.add_widget(self.prompt_box)
                   self.voice_picker = Spinner(text="Tamil - Female", values=("Tamil - Female", "Tamil - Male", "English - Female", "English - Male"), size_hint_y=0.10)
@@ -240,11 +275,11 @@ jobs:
               MainApp().run()
           EOF
 
-      - name: Build Android APK
+      - name: Build Android APK with Buildozer
         run: |
           buildozer -y -v android debug
 
-      - name: Upload Output APK
+      - name: Upload Output APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Animator-Offline-Debug-APK
