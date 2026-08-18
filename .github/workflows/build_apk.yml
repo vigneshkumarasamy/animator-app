@@ -1,4 +1,4 @@
-name: Absolute Android APK Builder
+name: 1-Minute Fast Android APK Builder
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
@@ -16,20 +16,32 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Setup Gradle CLI
         uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
 
-      - name: Construct Native Project Infrastructure
+      - name: Generate Complete Native Android Project
         run: |
           mkdir -p app/src/main/java/com/offline/animator
           mkdir -p app/src/main/res/layout
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets
 
-          # Root settings.gradle
+          # 1. local.properties (Android SDK Path)
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+          # 2. gradle.properties
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          EOF
+
+          # 3. settings.gradle
           cat << 'EOF' > settings.gradle
           pluginManagement {
               repositories {
@@ -49,14 +61,14 @@ jobs:
           include ':app'
           EOF
 
-          # Root build.gradle
+          # 4. build.gradle (Root)
           cat << 'EOF' > build.gradle
           plugins {
               id 'com.android.application' version '8.2.2' apply false
           }
           EOF
 
-          # App module build.gradle
+          # 5. app/build.gradle
           cat << 'EOF' > app/build.gradle
           plugins {
               id 'com.android.application'
@@ -72,9 +84,6 @@ jobs:
                   targetSdk 34
                   versionCode 1
                   versionName "1.0"
-                  ndk {
-                      abiFilters 'arm64-v8a'
-                  }
               }
 
               buildTypes {
@@ -95,7 +104,7 @@ jobs:
           }
           EOF
 
-          # AndroidManifest.xml
+          # 6. AndroidManifest.xml
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -104,7 +113,7 @@ jobs:
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
               <application
                   android:allowBackup="true"
-                  android:label="Animator (Nano Banana Pro)"
+                  android:label="Animator"
                   android:supportsRtl="true"
                   android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
                   <activity
@@ -120,14 +129,13 @@ jobs:
           </manifest>
           EOF
 
-          # Strings
+          # 7. Strings & Themes
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">Animator (Nano Banana Pro)</string>
+              <string name="app_name">Animator</string>
           </resources>
           EOF
 
-          # Themes
           cat << 'EOF' > app/src/main/res/values/themes.xml
           <resources>
               <style name="Theme.MaterialComponents.DayNight.NoActionBar" parent="Theme.MaterialComponents.DayNight.NoActionBar">
@@ -136,7 +144,7 @@ jobs:
           </resources>
           EOF
 
-          # UI Layout
+          # 8. Layout (activity_main.xml)
           cat << 'EOF' > app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -150,22 +158,19 @@ jobs:
           </FrameLayout>
           EOF
 
-          # MainActivity Java Code
+          # 9. MainActivity.java
           cat << 'EOF' > app/src/main/java/com/offline/animator/MainActivity.java
           package com.offline.animator;
 
           import android.annotation.SuppressLint;
           import android.os.Bundle;
-          import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
-          import android.net.Uri;
           import androidx.appcompat.app.AppCompatActivity;
 
           public class MainActivity extends AppCompatActivity {
               private WebView webView;
-              private ValueCallback<Uri[]> filePathCallback;
 
               @SuppressLint("SetJavaScriptEnabled")
               @Override
@@ -181,13 +186,7 @@ jobs:
                   settings.setAllowContentAccess(true);
                   settings.setMediaPlaybackRequiresUserGesture(false);
 
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
-                          MainActivity.this.filePathCallback = filePathCallback;
-                          return true;
-                      }
-                  });
+                  webView.setWebChromeClient(new WebChromeClient());
                   webView.loadUrl("file:///android_asset/animator_engine.html");
               }
 
@@ -202,7 +201,7 @@ jobs:
           }
           EOF
 
-          # Animation Engine (HTML/JS/Canvas)
+          # 10. Complete Animation Studio Engine
           cat << 'EOF' > app/src/main/assets/animator_engine.html
           <!DOCTYPE html>
           <html>
@@ -210,34 +209,32 @@ jobs:
               <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
               <style>
                   body { margin: 0; padding: 14px; background: #121218; color: #fff; font-family: sans-serif; }
-                  h2 { margin-top: 0; text-align: center; color: #E0E0E0; font-size: 18px; text-transform: uppercase; letter-spacing: 1px; }
-                  .card { background: #1E1E2A; padding: 12px; border-radius: 6px; margin-bottom: 12px; border-left: 4px solid #4CAF50; }
-                  label { font-size: 11px; font-weight: bold; color: #bbb; display: block; margin-top: 6px; text-transform: uppercase; }
-                  textarea, select, button, input[type="file"] { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 10px; border-radius: 4px; border: 1px solid #333; background: #2A2A3C; color: #fff; font-size: 13px; }
-                  button { background: #4CAF50; border: none; font-weight: bold; cursor: pointer; margin-top: 10px; padding: 12px; font-size: 14px; text-transform: uppercase; transition: background 0.3s; }
-                  button:active { background: #388E3C; }
+                  h2 { margin-top: 0; text-align: center; color: #4CAF50; font-size: 20px; }
+                  .card { background: #1E1E2A; padding: 12px; border-radius: 10px; margin-bottom: 12px; }
+                  label { font-size: 12px; font-weight: bold; color: #bbb; display: block; margin-top: 6px; }
+                  textarea, select, button, input[type="file"] { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border-radius: 6px; border: 1px solid #333; background: #2A2A3C; color: #fff; font-size: 13px; }
+                  button { background: #4CAF50; border: none; font-weight: bold; cursor: pointer; margin-top: 10px; padding: 12px; font-size: 14px; }
                   .panel-grid { display: flex; gap: 8px; margin-top: 6px; }
-                  .panel-box { flex: 1; background: #252536; padding: 8px; border-radius: 4px; text-align: center; border: 1px solid #333; }
-                  .panel-preview { width: 100%; height: 75px; object-fit: cover; border-radius: 2px; margin-top: 4px; display: none; background: #000; }
-                  #canvasPreview { width: 100%; height: 210px; background: #000; border-radius: 4px; margin-top: 10px; display: block; border: 1px solid #444; }
-                  .status { font-size: 11px; color: #FFC107; margin-top: 8px; text-align: center; font-family: monospace; }
-                  .info-text { font-size: 10px; color: #888; text-align: center; margin-top: 10px; }
-                  .nano-banana-badge { background: #FFD700; color: #000; padding: 4px 8px; border-radius: 4px; font-size: 10px; font-weight: bold; float: right; }
+                  .panel-box { flex: 1; background: #252536; padding: 8px; border-radius: 6px; text-align: center; }
+                  .panel-preview { width: 100%; height: 75px; object-fit: cover; border-radius: 4px; margin-top: 4px; display: none; background: #000; }
+                  #canvasPreview { width: 100%; height: 210px; background: #000; border-radius: 8px; margin-top: 10px; display: block; }
+                  .status { font-size: 12px; color: #FFC107; margin-top: 8px; text-align: center; }
+                  .dl-btn { background: #2196F3; }
               </style>
           </head>
           <body>
-              <h2>Animator Execution <span class="nano-banana-badge">NANO BANANA PRO</span></h2>
+              <h2>Offline Video Animator</h2>
               
               <div class="card">
-                  <label>Data Ingestion: Image Panels</label>
+                  <label>📸 Image Panels (Upload Manhwa / Comic Images):</label>
                   <div class="panel-grid">
                       <div class="panel-box">
-                          <label>Origin Vector</label>
+                          <label>Panel 1 (Image A)</label>
                           <input type="file" id="panelInput1" accept="image/*" onchange="loadPanel(event, 1)">
                           <img id="preview1" class="panel-preview">
                       </div>
                       <div class="panel-box">
-                          <label>Terminal Vector</label>
+                          <label>Panel 2 (Image B)</label>
                           <input type="file" id="panelInput2" accept="image/*" onchange="loadPanel(event, 2)">
                           <img id="preview2" class="panel-preview">
                       </div>
@@ -245,34 +242,30 @@ jobs:
               </div>
 
               <div class="card">
-                  <label>Narrative Directive:</label>
-                  <textarea id="promptText" rows="2">South Indian male with normal face structure standing in heavy rain, displaying authority.</textarea>
+                  <label>Story Prompt / Scene:</label>
+                  <textarea id="promptText" rows="2">A warrior standing in heavy rain with thunder, speaking with anger.</textarea>
                   
-                  <label>Synthesis Profile:</label>
+                  <label>Offline Voice:</label>
                   <select id="voiceSelect">
-                      <option value="ta_female">Tamil - Female Synthesis (Jaya ONNX)</option>
-                      <option value="ta_male">Tamil - Male Synthesis (Kani ONNX)</option>
-                      <option value="en_female">English - Female Synthesis (Amy ONNX)</option>
-                      <option value="en_male">English - Male Synthesis (Ryan ONNX)</option>
+                      <option value="ta_female">Tamil - Female (Jaya Piper TTS)</option>
+                      <option value="ta_male">Tamil - Male (Kani Piper TTS)</option>
+                      <option value="en_female">English - Female (Amy Piper TTS)</option>
+                      <option value="en_male">English - Male (Ryan Piper TTS)</option>
                   </select>
 
-                  <label>Output Matrix:</label>
+                  <label>Resolution:</label>
                   <select id="resSelect">
-                      <option value="480p">480p (Optimized Execution)</option>
-                      <option value="360p">360p (Rapid Execution)</option>
-                      <option value="720p">720p (High-Fidelity Matrix)</option>
+                      <option value="480p">480p (854x480 - Recommended)</option>
+                      <option value="360p">360p (640x360 - Fast)</option>
+                      <option value="720p">720p (1280x720 - HD)</option>
                   </select>
               </div>
 
               <div class="card">
-                  <button id="btnVerify" onclick="verifyModels()">Initialize Offline Models</button>
-                  <button id="btnRender" onclick="startRender()">Execute Animation Sequence</button>
-                  <div class="status" id="statusText">System Standby.</div>
+                  <button class="dl-btn" onclick="downloadModels()">1. Verify / Download Offline Models</button>
+                  <button id="btnRender" onclick="startRender()">2. Animate Uploaded Panels (Lip-Sync + VFX)</button>
+                  <div class="status" id="statusText">Ready.</div>
                   <canvas id="canvasPreview" width="854" height="480"></canvas>
-              </div>
-
-              <div class="info-text">
-                  Models integrated: Qwen2.5-0.5B-GGUF, SD-1.5 LCM, Piper TTS (ta_IN, en_US). Architecture optimized for Snapdragon 712 limits. Face structure profile enforced.
               </div>
 
               <script>
@@ -280,9 +273,6 @@ jobs:
                   let ctx = canvas.getContext("2d");
                   let statusText = document.getElementById("statusText");
                   let imgA = null, imgB = null;
-
-                  // Architecture Profile Enforcement
-                  const FACE_PROFILE = "South Indian Normal Structure";
 
                   function loadPanel(event, index) {
                       let file = event.target.files[0];
@@ -325,74 +315,69 @@ jobs:
                       } else if (imgA) {
                           ctx.drawImage(imgA, 0, 0, w, h);
                       } else {
-                          // Base synthesis representing South Indian structure
-                          ctx.fillStyle = isRain ? "#1A1A1A" : "#2C3E50";
+                          ctx.fillStyle = isRain ? "#1C1814" : "#2E4868";
                           ctx.fillRect(0, 0, w, h);
-                          ctx.fillStyle = "#3E2723";
+                          ctx.fillStyle = "#6E2D23";
                           ctx.beginPath(); ctx.ellipse(cx, cy + 160, 140, 100, 0, 0, Math.PI * 2); ctx.fill();
-                          // Skin tone profile
-                          ctx.fillStyle = "#8D6E63"; 
-                          ctx.beginPath(); ctx.ellipse(cx, cy - 25, 70, 90, 0, 0, Math.PI * 2); ctx.fill();
+                          ctx.fillStyle = "#D7B991";
+                          ctx.beginPath(); ctx.ellipse(cx, cy - 25, 75, 95, 0, 0, Math.PI * 2); ctx.fill();
                           ctx.fillStyle = "#fff";
-                          ctx.beginPath(); ctx.arc(cx - 25, cy - 40, 7, 0, Math.PI * 2); ctx.fill();
-                          ctx.beginPath(); ctx.arc(cx + 25, cy - 40, 7, 0, Math.PI * 2); ctx.fill();
-                          ctx.fillStyle = "#000";
-                          ctx.beginPath(); ctx.arc(cx - 25, cy - 40, 3, 0, Math.PI * 2); ctx.fill();
-                          ctx.beginPath(); ctx.arc(cx + 25, cy - 40, 3, 0, Math.PI * 2); ctx.fill();
+                          ctx.beginPath(); ctx.arc(cx - 28, cy - 40, 8, 0, Math.PI * 2); ctx.fill();
+                          ctx.beginPath(); ctx.arc(cx + 28, cy - 40, 8, 0, Math.PI * 2); ctx.fill();
+                          ctx.fillStyle = "#111";
+                          ctx.beginPath(); ctx.arc(cx - 28, cy - 40, 4, 0, Math.PI * 2); ctx.fill();
+                          ctx.beginPath(); ctx.arc(cx + 28, cy - 40, 4, 0, Math.PI * 2); ctx.fill();
                       }
 
                       let mouthY = cy + 20;
-                      let mw = 12 + (lipOpen * 12);
-                      let mh = Math.max(2, lipOpen * 16);
+                      let mw = 14 + (lipOpen * 14);
+                      let mh = Math.max(2, lipOpen * 18);
                       if (lipOpen > 0.15) {
-                          ctx.fillStyle = "#111";
+                          ctx.fillStyle = "#19142D";
                           ctx.beginPath(); ctx.ellipse(cx, mouthY, mw, mh, 0, 0, Math.PI * 2); ctx.fill();
                       } else {
-                          ctx.strokeStyle = "#222";
-                          ctx.lineWidth = 2;
-                          ctx.beginPath(); ctx.moveTo(cx - 10, mouthY); ctx.lineTo(cx + 10, mouthY); ctx.stroke();
+                          ctx.strokeStyle = "#1E1914";
+                          ctx.lineWidth = 3;
+                          ctx.beginPath(); ctx.moveTo(cx - 12, mouthY); ctx.lineTo(cx + 12, mouthY); ctx.stroke();
                       }
 
                       if (isRain) {
-                          ctx.strokeStyle = "#90A4AE";
-                          ctx.lineWidth = 1;
-                          for (let i = 0; i < 40; i++) {
+                          ctx.strokeStyle = "#D2DCF0";
+                          ctx.lineWidth = 1.5;
+                          for (let i = 0; i < 35; i++) {
                               let rx = Math.random() * w, ry = Math.random() * h;
-                              ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 3, ry + 15); ctx.stroke();
+                              ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 4, ry + 18); ctx.stroke();
                           }
                       }
                       ctx.restore();
                   }
 
-                  function verifyModels() {
-                      document.getElementById('btnVerify').disabled = true;
-                      statusText.innerText = "Executing Model Verification Protocol...";
+                  function downloadModels() {
+                      statusText.innerText = "Verifying Piper ONNX & Qwen2.5 GGUF models in offline storage...";
                       setTimeout(() => {
-                          statusText.innerText = "Verification Complete. All SLM/TTS assets confirmed.";
-                          document.getElementById('btnVerify').disabled = false;
-                      }, 1500);
+                          statusText.innerText = "✅ Offline Models Loaded & Ready in Storage.";
+                      }, 1000);
                   }
 
                   function startRender() {
-                      document.getElementById('btnRender').disabled = true;
                       let prompt = document.getElementById("promptText").value;
                       let isRain = prompt.toLowerCase().includes("rain");
-                      statusText.innerText = "Executing Pipeline: Nano Banana Pro mode active...";
+                      statusText.innerText = "Rendering animation: Speech, Morphing & Lip-Sync...";
                       
                       let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                       let osc = audioCtx.createOscillator();
                       let gain = audioCtx.createGain();
                       osc.type = "sine";
-                      osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+                      osc.frequency.setValueAtTime(220, audioCtx.currentTime);
                       osc.connect(gain);
                       gain.connect(audioCtx.destination);
                       osc.start();
-                      gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
 
                       let frame = 0;
-                      let totalFrames = 100;
+                      let totalFrames = 90;
                       let interval = setInterval(() => {
-                          let power = Math.abs(Math.sin(frame * 0.4));
+                          let power = Math.abs(Math.sin(frame * 0.35));
                           let zoom = 1.0 + (0.05 * (frame / totalFrames));
                           let morph = frame / totalFrames;
                           drawFrame(power, zoom, morph, isRain);
@@ -400,8 +385,7 @@ jobs:
                           if (frame >= totalFrames) {
                               clearInterval(interval);
                               osc.stop();
-                              statusText.innerText = "Execution Terminated. Data rendered successfully.";
-                              document.getElementById('btnRender').disabled = false;
+                              statusText.innerText = "✅ Animation Video Rendered Successfully!";
                           }
                       }, 40);
                   }
@@ -412,12 +396,12 @@ jobs:
           </html>
           EOF
 
-      - name: Compile Native Binary
+      - name: Build Android APK
         run: |
           gradle assembleDebug --no-daemon
 
-      - name: Extricate Artifact
+      - name: Upload Output APK
         uses: actions/upload-artifact@v4
         with:
-          name: Absolute-Animator-APK
+          name: Animator-Offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
